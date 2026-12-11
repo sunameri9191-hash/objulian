@@ -39,9 +39,11 @@
   const Drive = {
     kind: "drive", label: "Googleドライブ", token: null, tokenClient: null, waiters: [],
     init() {
+      if (this.tokenClient) return Promise.resolve();
+      if (this._init) return this._init;
       const t = localStorage.getItem("dtoken"), exp = +localStorage.getItem("dtokenExp") || 0;
       if (t && Date.now() < exp) this.token = t;
-      return new Promise((ok) => {
+      return (this._init = new Promise((ok) => {
         const go = () => {
           this.tokenClient = google.accounts.oauth2.initTokenClient({
             client_id: window.CLIENT_ID, scope: "https://www.googleapis.com/auth/drive.readonly",
@@ -53,12 +55,14 @@
               }
               const w = this.waiters; this.waiters = []; w.forEach((f) => f(r));
             },
+            // ログインの窓が閉じられた・ひらけなかったとき
+            error_callback: (e) => { const w = this.waiters; this.waiters = []; w.forEach((f) => f({ error: e && e.type === "popup_failed_to_open" ? "ログインの窓がひらけませんでした。もう一度押してね" : "ログインが中断されました。もう一度押してね" })); },
           });
           ok();
         };
         if (window.google && google.accounts) go();
-        else { const s = document.createElement("script"); s.src = "https://accounts.google.com/gsi/client"; s.onload = go; s.onerror = () => ok(); document.head.appendChild(s); }
-      });
+        else { const s = document.createElement("script"); s.src = "https://accounts.google.com/gsi/client"; s.onload = go; s.onerror = () => { this._init = null; ok(); }; document.head.appendChild(s); }
+      }));
     },
     ready() { return !!this.token; },
     login(prompt = "consent") {
@@ -88,18 +92,27 @@
       return out;
     },
     async findRoot() {
-      let id = localStorage.getItem("loreFolderId");
+      let id = localStorage.getItem("loreRoot2");
       if (id) return id;
       const cands = await this.listAll(`name = '${window.LORE_FOLDER}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`);
       if (!cands.length) throw new Error(`ドライブに「${window.LORE_FOLDER}」フォルダが見つかりません`);
-      let pick = cands[0];
+      // 同じ名前のフォルダがいくつかあるときは、目印のノート（devices.md）が入っているものを選ぶ
+      let pick = null;
       if (cands.length > 1) {
         for (const c of cands) {
+          const hit = await this.listAll(`'${c.id}' in parents and name = '${window.LORE_MARK || "devices.md"}' and trashed = false`);
+          if (hit.length) { pick = c; break; }
+        }
+        if (!pick) for (const c of cands) {
           const par = c.parents && (await this.api("files/" + c.parents[0], { fields: "name" }));
           if (par && par.name === window.LORE_PARENT) { pick = c; break; }
         }
       }
-      localStorage.setItem("loreFolderId", pick.id);
+      pick = pick || cands[0];
+      // 前に別のフォルダを読んでいたら、とっておいた中身を消してから
+      if (localStorage.getItem("loreFolderId") !== pick.id) { await DB.clear("notes"); await DB.del("kv", "index:drive"); }
+      localStorage.removeItem("loreFolderId");
+      localStorage.setItem("loreRoot2", pick.id);
       return pick.id;
     },
     // 目録：[{path, id, mtime}]

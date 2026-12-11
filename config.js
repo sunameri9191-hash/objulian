@@ -1,5 +1,5 @@
 // オブジュリアンの設定
-window.APP_VERSION = "v1（2026-12-11）";
+window.APP_VERSION = "v2（2026-12-11）";
 // 書斎プレイヤーと同じ Google Cloud プロジェクト（nasos-shosai）の OAuth クライアント ID。
 // 置き場所が https://sunameri9191-hash.github.io なら、追加の設定なしで使える
 window.CLIENT_ID = "353261537596-9iuvv9soapdubbgingmc5fv9bqfu59tp.apps.googleusercontent.com";

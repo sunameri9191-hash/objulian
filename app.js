@@ -36,7 +36,7 @@
 
   async function loadIndex(force) {
     const cached = await DB.get("kv", "index:" + src.kind);
-    if (cached && !force) { setIndex(cached.list); return cached.at; }
+    if (cached && !force && !(src.kind === "drive" && !localStorage.getItem("loreRoot2"))) { setIndex(cached.list); return cached.at; }
     status("目録を読みこみ中…");
     const list = await src.index((n) => status(`目録を読みこみ中… ${n} 件`));
     await DB.set("kv", "index:" + src.kind, { at: Date.now(), list });
@@ -134,6 +134,8 @@
         ${Dev.supported() ? `<button id="useDev" class="big ghost">ためし用サーバーでひらく<small>dev_server.py で開いているときだけ</small></button>` : ""}
       </div>
       <p class="note">読むだけのアプリです。lore のファイルを書きかえることはありません。パスワードなどは伏せて表示します。</p>`;
+    // Google のログインの部品を先に読んでおく（押したあとに読むと、スマホではログインが1回空ぶりする）
+    Drive.init();
     const pick = async (s, k) => {
       try { await s.init(); await s.login(); localStorage.setItem("source", k); await start(); }
       catch (e) { viewSetup(e.message); }
