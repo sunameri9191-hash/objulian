@@ -512,6 +512,14 @@ ${rows.map((r) => `| ${ymd(r.start)} | ${cell(r.amt)} | ${cell(r.pain)} | ${cell
     wire(view);
     hydrateImgs(view);
     window.scrollTo(0, 0);
+    if (hlWords) {
+      const w = hlWords; hlWords = null;
+      const k = markInNote($(".md"), w);
+      if (k) $(".nhead").insertAdjacentHTML("afterend", `<div class="jumpbar small">「${esc(w.join(" "))}」が ${k} か所 <button id="jnext" class="ghost">次へ ↓</button></div>`);
+      let ji = 0; const js = [...document.querySelectorAll("mark.jump")];
+      const jb = $("#jnext"); if (jb) jb.onclick = () => { ji = (ji + 1) % js.length; js.forEach((m) => m.classList.remove("cur")); js[ji].classList.add("cur"); js[ji].scrollIntoView({ block: "center" }); };
+      if (js[0]) js[0].classList.add("cur");
+    }
     backlinks(real);
   }
   async function backlinks(path) {
@@ -574,39 +582,116 @@ ${rows.map((r) => `| ${ymd(r.start)} | ${cell(r.amt)} | ${cell(r.pain)} | ${cell
   }
 
   // ---------- 画面：さがす ----------
+  // ---------- 画面：さがす（v8：前後の文・フォルダでしぼる・ノートの中で印） ----------
+  // ひらがな/カタカナ、全角/半角英数、大文字/小文字を同じに見る（文字数は変えない）
+  const norm = (s) => s.toLowerCase()
+    .replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0).toLowerCase())
+    .replace(/[ぁ-ゖ]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60));
+  function parseQ(q) {
+    const inc = [], exc = [];
+    for (const m of q.matchAll(/(-?)"([^"]+)"|(-?)(\S+)/g)) {
+      const neg = m[1] || m[3]; const w = norm(m[2] || m[4]);
+      if (!w || w === "-") continue;
+      (neg ? exc : inc).push(w);
+    }
+    return { inc, exc };
+  }
+  function markHtml(text, words) {
+    const n = norm(text); const r = [];
+    for (const w of words) { let i = 0; while ((i = n.indexOf(w, i)) >= 0) { r.push([i, i + w.length]); i += w.length; } }
+    r.sort((x, y) => x[0] - y[0]);
+    let out = "", at = 0;
+    for (const [x, y] of r) { if (x < at) continue; out += esc(text.slice(at, x)) + "<mark>" + esc(text.slice(x, y)) + "</mark>"; at = y; }
+    return out + esc(text.slice(at));
+  }
+  let hlWords = null;  // ノートを開いたときに印をつける言葉
+  let lastHits = [], lastWords = [], folderPick = "";
+  const qhist = () => JSON.parse(localStorage.getItem("qhist") || "[]");
+  function saveQ(q) { const h = qhist().filter((x) => x !== q); h.unshift(q); localStorage.setItem("qhist", JSON.stringify(h.slice(0, 8))); }
+
   async function viewSearch(q) {
     setNav("search");
-    view.innerHTML = `<h1 class="ft">さがす</h1><input id="q" type="search" placeholder="ノートの名前や本文の言葉" value="${esc(q)}" autocomplete="off"><div id="res"></div>`;
+    view.innerHTML = `<h1 class="ft">さがす</h1><input id="q" type="search" placeholder="ノートの名前や本文の言葉" value="${esc(q)}" autocomplete="off">
+      <p class="dim small qhelp">スペースで区切ると「全部ふくむ」。<code>"〜"</code>でひとかたまり、<code>-言葉</code>でその言葉をふくむノートを外す。ひらがなとカタカナは同じに見ます。</p><div id="res"></div>`;
     const input = $("#q"); input.focus();
     let timer;
-    input.oninput = () => { clearTimeout(timer); timer = setTimeout(() => { history.replaceState(null, "", "#/s/" + encodeURIComponent(input.value)); run(input.value); }, 200); };
-    if (q) run(q);
+    input.oninput = () => { clearTimeout(timer); timer = setTimeout(() => { history.replaceState(null, "", "#/s/" + encodeURIComponent(input.value)); folderPick = ""; run(input.value); }, 250); };
+    run(q);
   }
   async function run(q) {
     const res = $("#res"); q = q.trim(); if (!res) return;
-    if (!q) { res.innerHTML = ""; return; }
-    const words = q.toLowerCase().split(/\s+/);
-    const inName = notes.filter((n) => words.every((w) => n.path.toLowerCase().includes(w))).slice(0, 60);
-    let html = `<h3>名前 <span class="dim">${inName.length}</span></h3><ul class="list">` + inName.map((n) => `<li>${noteLink(n.path)} <span class="dim small">${esc(folderOf(n.path))}</span></li>`).join("") + "</ul>";
-    res.innerHTML = html + `<h3>本文</h3><div class="dim">さがしています…</div>`;
+    if (!q) {
+      const h = qhist();
+      res.innerHTML = h.length ? `<h3>さいきん探した言葉</h3><div class="chips">${h.map((x) => `<a class="chip" href="#/s/${encodeURIComponent(x)}">${esc(x)}</a>`).join("")}</div>` : "";
+      return;
+    }
+    const { inc, exc } = parseQ(q);
+    if (!inc.length) { res.innerHTML = ""; return; }
+    const inName = notes.filter((n) => { const t = norm(n.path); return inc.every((w) => t.includes(w)) && !exc.some((w) => t.includes(w)); }).slice(0, 40);
+    const nameHtml = inName.length ? `<h3>名前 <span class="dim">${inName.length}</span></h3><ul class="list">` + inName.map((n) => `<li><a class="nl" data-q href="${noteHash(n.path)}"><span>${markHtml(title(n.path), inc)}</span></a> <span class="dim small">${esc(folderOf(n.path))}</span></li>`).join("") + "</ul>" : "";
+    res.innerHTML = nameHtml + `<h3>本文</h3><div class="dim">さがしています…</div>`;
     const t = await allTexts();
+    if (!$("#q") || $("#q").value.trim() !== q) return;
     const hits = [];
     for (const [p, text] of Object.entries(t)) {
-      const low = text.toLowerCase();
-      if (!words.every((w) => low.includes(w))) continue;
-      const i = low.indexOf(words[0]);
-      const snip = MD.mask(text.slice(Math.max(0, i - 40), i + 80)).replace(/\s+/g, " ");
-      hits.push({ p, snip, score: (title(p).toLowerCase().includes(words[0]) ? 2 : 0) + (p.startsWith("journal/") ? 0 : 1) });
+      const low = norm(text);
+      if (!inc.every((w) => low.includes(w)) || exc.some((w) => low.includes(w))) continue;
+      const lines = text.split("\n"); const nl = low.split("\n");
+      let head = "", count = 0; const found = []; const per = inc.map(() => 0);
+      let fmEnd = -1; if (lines[0] && lines[0].trim() === "---") { for (let j = 1; j < lines.length; j++) if (lines[j].trim() === "---") { fmEnd = j; break; } }
+      for (let i = 0; i < lines.length; i++) {
+        if (/^#{1,6}\s/.test(lines[i])) head = lines[i].replace(/^#+\s*/, "");
+        const k = inc.filter((w) => nl[i].includes(w)).length;
+        if (!k) continue;
+        inc.forEach((w, wi) => { let j = 0; while ((j = nl[i].indexOf(w, j)) >= 0) { count++; per[wi]++; j += w.length; } });
+        if (i <= fmEnd) continue; // 先頭のプロパティ欄は前後の文に出さない
+        let line = lines[i]; const at = inc.map((w) => nl[i].indexOf(w)).filter((x) => x >= 0).sort((x, y) => x - y)[0] || 0;
+        const from = Math.max(0, at - 50);
+        line = (from ? "…" : "") + line.slice(from, from + 140) + (line.length > from + 140 ? "…" : "");
+        line = MD.mask(line.replace(/^\s*([-*+]|\d+\.|>|#+)\s+/, "").replace(/\[\[([^\]|]+\|)?([^\]]+)\]\]/g, "$2").replace(/[*_`]/g, "")).trim();
+        if (line) found.push({ line, head, k, i });
+      }
+      found.sort((x, y) => y.k - x.k || x.i - y.i);
+      const nt = norm(title(p));
+      // 名前に入っている言葉は大きく、本文はどの言葉もまんべんなく（よく出る言葉だけで上に来ないように）
+      const score = inc.reduce((a, w, wi) => a + (nt.includes(w) ? 20 : 0) + Math.min(per[wi], 5), 0) + (p.startsWith("journal/") ? 0 : 2);
+      hits.push({ p, score, count, snips: found.slice(0, 3).sort((x, y) => x.i - y.i) });
     }
     hits.sort((a, b) => b.score - a.score || b.p.localeCompare(a.p, "ja"));
-    if ($("#q") && $("#q").value.trim() !== q) return;
-    const n = Object.keys(t).length;
-    html += `<h3>本文 <span class="dim">${hits.length}</span></h3>` + hits.slice(0, 80).map((h) =>
-      `<a class="hit" href="${noteHash(h.p)}"><b>${esc(title(h.p))}</b><span class="dim small">${esc(folderOf(h.p))}</span><span class="snip">${hl(esc(h.snip), words)}</span></a>`).join("") +
-      (n < notes.length ? `<p class="small dim">読みこみ済みの ${n} / ${notes.length} 件から探しました。<a href="#/set">設定</a>の「本文をぜんぶ読みこむ」で、もれなく探せます。</p>` : "");
-    res.innerHTML = html;
+    lastHits = hits; lastWords = inc;
+    drawHits(nameHtml, Object.keys(t).length);
   }
-  const hl = (s, words) => words.reduce((acc, w) => acc.replace(new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), (m) => `<mark>${m}</mark>`), s);
+  function drawHits(nameHtml, n) {
+    const res = $("#res"); if (!res) return;
+    const top = (p) => p.includes("/") ? p.split("/")[0] : "（いちばん上）";
+    const fc = new Map(); for (const h of lastHits) fc.set(top(h.p), (fc.get(top(h.p)) || 0) + 1);
+    const shown = folderPick ? lastHits.filter((h) => top(h.p) === folderPick) : lastHits;
+    const chips = fc.size > 1 ? `<div class="chips fpick"><a class="chip ${folderPick ? "" : "on"}" data-f="">ぜんぶ ${lastHits.length}</a>` +
+      [...fc].sort((a, b) => b[1] - a[1]).map(([f, c]) => `<a class="chip ${folderPick === f ? "on" : ""}" data-f="${esc(f)}">${esc(f)} ${c}</a>`).join("") + "</div>" : "";
+    res.innerHTML = nameHtml + `<h3>本文 <span class="dim">${lastHits.length} ノート</span></h3>` + chips +
+      shown.slice(0, 80).map((h) => `<a class="hit" data-q href="${noteHash(h.p)}"><b>${esc(title(h.p))}</b><span class="dim small">${esc(folderOf(h.p))}${h.count > 1 ? `・${h.count} か所` : ""}</span>` +
+        h.snips.map((s) => `<span class="snip">${s.head ? `<span class="sh">${esc(s.head)}</span>` : ""}${markHtml(s.line, lastWords)}</span>`).join("") + "</a>").join("") +
+      (shown.length > 80 ? `<p class="small dim">ほかに ${shown.length - 80} ノート。言葉を足すか、フォルダでしぼってね。</p>` : "") +
+      (n < notes.length ? `<div class="card small">読みこみ済みの ${n} / ${notes.length} 件から探しました。<button id="loadall">本文をぜんぶ読みこんで探し直す</button></div>` : "");
+    res.querySelectorAll("[data-f]").forEach((a) => a.onclick = () => { folderPick = a.dataset.f; drawHits(nameHtml, n); });
+    res.querySelectorAll("[data-q]").forEach((a) => a.addEventListener("click", () => { hlWords = lastWords.length ? lastWords : parseQ($("#q").value).inc; saveQ($("#q").value.trim()); }));
+    const la = $("#loadall"); if (la) la.onclick = async () => { la.disabled = true; await fetchAll(); run($("#q").value); };
+  }
+  // ノートの中で、探した言葉に印をつけて最初の場所へ
+  function markInNote(root, words) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const nodes = []; while (walker.nextNode()) nodes.push(walker.currentNode);
+    let first = null;
+    for (const node of nodes) {
+      if (node.parentElement.closest("script,style,mark")) continue;
+      const n = norm(node.data); if (!words.some((w) => n.includes(w))) continue;
+      const span = document.createElement("span"); span.innerHTML = markHtml(node.data, words);
+      node.replaceWith(...span.childNodes);
+    }
+    root.querySelectorAll("mark").forEach((m) => { m.classList.add("jump"); const d = m.closest("details"); if (d) d.open = true; if (!first) first = m; });
+    if (first) setTimeout(() => first.scrollIntoView({ block: "center" }), 50);
+    return root.querySelectorAll("mark.jump").length;
+  }
 
   // ---------- 画面：設定 ----------
   async function viewSettings() {

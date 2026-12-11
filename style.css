@@ -173,3 +173,12 @@ details.month summary { cursor: pointer; font-weight: 600; }
 /* 画像（v7） */
 img.limg { display: block; max-width: 100%; height: auto; margin: 8px 0; border-radius: 8px; background: var(--card, #eee); min-height: 40px; cursor: zoom-in; }
 img.limg.big { position: fixed; inset: 0; margin: auto; max-width: 100vw; max-height: 100vh; width: auto !important; z-index: 50; border-radius: 0; background: #000; cursor: zoom-out; object-fit: contain; }
+
+/* さがす（v8） */
+.qhelp { margin: .4em 0 0; } .qhelp code { font-size: 12px; }
+.hit .snip { margin-top: .25em; line-height: 1.5; }
+.hit .sh { display: inline-block; font-size: 11.5px; color: var(--acc2); margin-right: .5em; }
+.fpick { margin: .3em 0 .6em; } .fpick .chip { cursor: pointer; } .fpick .chip.on { background: var(--acc); color: #fff; }
+.jumpbar { position: sticky; top: 52px; z-index: 5; background: var(--card, #fff); border: 1px solid var(--line); border-radius: 10px; padding: .35em .7em; margin: .5em 0; display: flex; align-items: center; justify-content: space-between; gap: .5em; }
+mark.jump.cur { outline: 2px solid var(--acc); }
+.chip { display: inline-block; padding: .25em .7em; margin: 0 .35em .35em 0; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; color: var(--text); background: var(--card); }
