@@ -95,6 +95,16 @@ details.info li { font-size: 14.5px; }
 .pill { font-size: 12px; padding: 0 .6em; border-radius: 99px; background: var(--bg2); border: 1px solid var(--line); }
 .pill.hard { border-color: var(--bad); color: var(--bad); }
 
+.rec .rq { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
+.rec input[type=date], .rec input[type=text] { font: inherit; padding: .45em .7em; border-radius: 10px; border: 1px solid var(--line); background: var(--bg2); color: var(--text); }
+.rec input[type=text] { flex: 1; min-width: 10em; }
+.rec #came { background: var(--bad); color: #fff; }
+.rcur { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 6px; }
+.rl { width: 3.2em; font-size: 14px; color: var(--dim); }
+button.rc { background: var(--bg2); color: var(--text); border: 1px solid var(--line); font-weight: 500; padding: .35em .9em; border-radius: 99px; }
+button.rc.on { background: var(--acc); color: #160f2e; border-color: var(--acc); font-weight: 700; }
+button.small { font-size: 13px; padding: .3em .8em; }
+
 /* はじめの画面 */
 .hero { text-align: center; padding: 30px 0 10px; }
 .hero .gem { font-size: 54px; display: block; line-height: 1; }

@@ -46,12 +46,14 @@
       return (this._init = new Promise((ok) => {
         const go = () => {
           this.tokenClient = google.accounts.oauth2.initTokenClient({
-            client_id: window.CLIENT_ID, scope: "https://www.googleapis.com/auth/drive.readonly",
+            client_id: window.CLIENT_ID, // 読むのは lore 全体、書けるのはこのアプリが作ったファイルだけ（drive.file）
+            scope: "https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file",
             callback: (r) => {
               if (r.access_token) {
                 this.token = r.access_token;
                 localStorage.setItem("dtoken", r.access_token);
                 localStorage.setItem("dtokenExp", Date.now() + (r.expires_in - 120) * 1000);
+                localStorage.setItem("dscope", r.scope || "");
               }
               const w = this.waiters; this.waiters = []; w.forEach((f) => f(r));
             },
@@ -138,6 +140,28 @@
       return out;
     },
     read(entry) { return this.api("files/" + entry.id, { alt: "media" }, true); },
+    // ---- 書く（生理ボタンの記録だけ） ----
+    canWrite() { return (localStorage.getItem("dscope") || "").includes("drive.file"); },
+    async loadFile(near, path) {
+      const par = (await this.api("files/" + near.id, { fields: "parents" })).parents[0];
+      const name = path.split("/").pop() + ".md";
+      const hit = await this.listAll(`'${par}' in parents and name = '${name}' and trashed = false`);
+      if (!hit.length) return { par, name, id: null, text: "" };
+      return { par, name, id: hit[0].id, text: await this.api("files/" + hit[0].id, { alt: "media" }, true) };
+    },
+    async saveFile(f, text) {
+      const h = { Authorization: "Bearer " + this.token }; let r;
+      if (f.id) r = await fetch(`https://www.googleapis.com/upload/drive/v3/files/${f.id}?uploadType=media&fields=id,modifiedTime`, { method: "PATCH", headers: { ...h, "Content-Type": "text/markdown; charset=UTF-8" }, body: text });
+      else {
+        const b = "objulian" + Date.now(), meta = JSON.stringify({ name: f.name, parents: [f.par], mimeType: "text/markdown" });
+        const body = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${b}\r\nContent-Type: text/markdown; charset=UTF-8\r\n\r\n${text}\r\n--${b}--`;
+        r = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,modifiedTime", { method: "POST", headers: { ...h, "Content-Type": "multipart/related; boundary=" + b }, body });
+      }
+      if ((r.status === 403 || r.status === 404) && f.id) throw new Error("「生理ボタンの記録」がアプリの作ったファイルではないので書けません。ボスに言ってね");
+      if (r.status === 401 || r.status === 403) { localStorage.removeItem("dscope"); throw new Error("書きこむ許可がありません。もう一度押すと Google の確認が出ます"); }
+      if (!r.ok) throw new Error("ドライブに書けませんでした（" + r.status + "）");
+      const j = await r.json(); return { id: j.id, mtime: j.modifiedTime };
+    },
   };
 
   // ---------- PC のフォルダ（Chrome / Edge） ----------
@@ -181,6 +205,16 @@
     async init() {}, async ready() { return true; }, async login() {},
     async index() { return (await fetch("/__lore_index")).json(); },
     async read(entry) { return (await fetch("/__lore/" + entry.path.split("/").map(encodeURIComponent).join("/") + ".md")).text(); },
+    canWrite() { return true; },
+    async loadFile(near, path) {
+      const r = await fetch("/__lore/" + path.split("/").map(encodeURIComponent).join("/") + ".md");
+      return { path, id: r.ok ? path : null, text: r.ok ? await r.text() : "" };
+    },
+    async saveFile(f, text) {
+      const r = await fetch("/__lore_write?path=" + encodeURIComponent(f.path + ".md"), { method: "POST", body: text });
+      if (!r.ok) throw new Error("書けませんでした（" + r.status + "）");
+      return { id: f.path, mtime: new Date().toISOString() };
+    },
   };
 
   window.Sources = { Drive, Local, Dev, DB };

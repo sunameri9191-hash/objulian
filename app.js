@@ -133,7 +133,7 @@
         ${Local.supported() ? `<button id="useLocal" class="big alt">PC の lore フォルダをひらく<small>F:\\マイドライブ\\obsidian\\lore をえらぶ。ログインいらず</small></button>` : ""}
         ${Dev.supported() ? `<button id="useDev" class="big ghost">ためし用サーバーでひらく<small>dev_server.py で開いているときだけ</small></button>` : ""}
       </div>
-      <p class="note">読むだけのアプリです。lore のファイルを書きかえることはありません。パスワードなどは伏せて表示します。</p>`;
+      <p class="note">lore を読むアプリです。書くのは生理のボタンの記録1つだけで、ほかのノートは書きかえません。パスワードなどは伏せて表示します。</p>`;
     // Google のログインの部品を先に読んでおく（押したあとに読むと、スマホではログインが1回空ぶりする）
     Drive.init();
     const pick = async (s, k) => {
@@ -184,7 +184,7 @@
     (async () => {
       const p = resolve(window.CYCLE_NOTE || "生理の記録");
       if (!p) { $("#c-cyc").remove(); return; }
-      const c = cycleInfo(await getText(p));
+      const c = cycleInfo(await getText(p), await btnText());
       if (!c) { $("#c-cyc .body").innerHTML = `まだ記録がありません<a class="more" href="${noteHash(p)}">生理の記録をひらく →</a>`; return; }
       const md = (d) => `${d.getMonth() + 1}/${d.getDate()}`;
       $("#c-cyc .body").innerHTML = `<div class="buy ${c.cls}"><div class="bn">${esc(c.phase)}</div>
@@ -212,20 +212,32 @@
       wire($("#c-buy"));
     })();
   }
-  // 生理の記録から「いま何日目・次はいつごろ」を出す（めやす）
-  function cycleInfo(text) {
-    const body = MD.splitFront(text).body, lines = body.split("\n");
+  // 生理の表を読む（始まった日の列がある表）
+  const dt = (v) => { const m = (v || "").match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/); return m ? new Date(+m[1], m[2] - 1, +m[3]) : null; };
+  function cycleRows(text) {
+    const lines = MD.splitFront(text || "").body.split("\n"), rows = [];
     const hi = lines.findIndex((l) => /^\s*\|.*始ま.*\|/.test(l));
-    if (hi < 0) return null;
+    if (hi < 0) return rows;
     const head = lines[hi].split("|").map((c) => c.trim());
     const col = (re) => head.findIndex((h) => re.test(h));
     const cS = col(/始ま/), cE = col(/終わ/), cA = col(/量|重さ/), cP = col(/おなか|腹/), cH = col(/頭/), cM = col(/メモ/);
-    const dt = (v) => { const m = (v || "").match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/); return m ? new Date(+m[1], m[2] - 1, +m[3]) : null; };
-    const rows = [];
     for (let k = hi + 2; k < lines.length && /^\s*\|/.test(lines[k]); k++) {
       const c = lines[k].split("|").map((x) => x.trim()); const s0 = dt(c[cS]);
-      if (s0) rows.push({ start: s0, end: dt(c[cE]), amt: c[cA] || "", pain: c[cP] || "", head: c[cH] || "", memo: c[cM] || "" });
+      if (s0) rows.push({ start: s0, end: cE >= 0 ? dt(c[cE]) : null, amt: c[cA] || "", pain: c[cP] || "", head: c[cH] || "", memo: c[cM] || "" });
     }
+    return rows;
+  }
+  // 生理の記録（＋ボタンの記録）から「いま何日目・次はいつごろ」を出す（めやす）
+  function cycleInfo(text, btnText) {
+    const body = MD.splitFront(text).body;
+    const map = new Map();
+    for (const r of cycleRows(text)) map.set(ymd(r.start), { ...r, inNote: true });
+    for (const b of cycleRows(btnText)) {
+      const k = ymd(b.start), r = map.get(k);
+      if (!r) { map.set(k, { ...b, btn: true }); continue; }
+      r.btn = true; for (const f of ["amt", "pain", "head", "memo"]) if (b[f]) r[f] = f === "memo" && r.memo && !r.memo.includes(b.memo) ? r.memo + "／" + b.memo : b[f];
+    }
+    const rows = [...map.values()];
     if (!rows.length) return null;
     rows.sort((a, b) => a.start - b.start);
     const gaps = rows.slice(1).map((r, i) => daysBetween(rows[i].start, r.start)).slice(-6);
@@ -294,8 +306,8 @@
     const p = resolve(window.CYCLE_NOTE || "生理の記録");
     if (!p) { view.innerHTML = `<h1 class="ft">生理</h1><p>lore に「生理の記録」ノートが見つかりません。</p>`; return; }
     view.innerHTML = `<h1 class="ft">🌙 生理</h1><p class="dim">読みこみ中…</p>`;
-    const c = cycleInfo(await getText(p));
-    if (!c) { view.innerHTML = `<h1 class="ft">🌙 生理</h1><p>まだ記録がありません。</p><a href="${noteHash(p)}">生理の記録をひらく →</a>`; return; }
+    const c = cycleInfo(await getText(p), await btnText()) || { rows: [], none: true };
+    if (c.none) { view.innerHTML = `<h1 class="ft">🌙 生理</h1>${recCard(null)}<p>まだ記録がありません。</p><a href="${noteHash(p)}">生理の記録をひらく →</a>`; wireRec(null, p); return; }
     const md = (d) => `${d.getMonth() + 1}/${d.getDate()}`;
     const avg = (a) => (a.length ? Math.round(a.reduce((s, v) => s + v, 0) / a.length) : null);
     const tag = (v, re) => (v ? `<span class="pill ${re.test(v) ? "hard" : ""}">${esc(v)}</span>` : "");
@@ -312,16 +324,92 @@
       <div class="card"><div class="buy ${c.cls}"><div class="bn">${esc(c.phase)}</div><div class="bw">${c.until}</div>
         <div class="bd dim">いまは${c.day}日目（${md(c.last)}に始まった）・次は ${md(c.next)}ごろ（早ければ ${md(c.lo)}、遅ければ ${md(c.hi)}）</div></div>
         <p class="small">${PHASE_TIP[c.key] || ""}</p>${c.notes.map((t) => `<p class="small">${esc(t)}</p>`).join("")}</div>
+      ${recCard(c.rows[c.rows.length - 1])}
       <div class="card"><h2>ホルモンの流れ（めやす）</h2>${cycleChart(c)}
         <p class="small dim">グラフは教科書の「ふつうの形」を、ナソの周期（${c.len}日）に合わせてのばしたもの。ナソの体で測った値ではないよ。</p></div>
       <div class="stats"><div class="card"><div class="sv">${c.len}<small>日</small></div><div class="dim small">ふだんの周期</div></div>
         <div class="card"><div class="sv">${avg(c.gaps) ?? "-"}<small>日</small></div><div class="dim small">記録の平均（${c.gaps.length}回分）</div></div>
         <div class="card"><div class="sv">${c.plen}<small>日</small></div><div class="dim small">生理の長さ（だいたい）</div></div></div>
       <div class="card"><h2>記録</h2><ul class="plain cycl">${list}</ul>
-        <p class="small dim">記録を足すときは、ボスか白あんに「生理きた」「量多め・おなか痛い」と言ってね。表は lore の生理の記録にあるよ。</p>
+        <p class="small dim">上のボタンで書いた分は lore の「生理ボタンの記録」に入るよ。ボスか白あんに言って足してもらってもOK。</p>
         <a class="more" href="${noteHash(p)}">生理の記録をひらく →</a></div>`;
     wire(view);
+    wireRec(c.rows[c.rows.length - 1], p);
     window.scrollTo(0, 0);
+  }
+  // ---- 記録ボタン ----
+  // ためし用サーバーは別のファイルに書く（スマホのアプリは自分で作ったファイルにしか書けないため、同じ名前を PC で作らない）
+  const BTN = () => (window.CYCLE_BTN_NOTE || "体調/生理ボタンの記録") + (src.kind === "dev" ? "_ためし用" : "");
+  async function btnText() { const b = resolve(BTN()); return b && b === BTN() ? getText(b).catch(() => "") : ""; }
+  const CHOICES = [["amt", "量", ["少ない", "ふつう", "多い"]], ["pain", "おなか", ["なし", "少し", "痛い", "激痛"]], ["head", "頭", ["なし", "あり"]]];
+  function recCard(last) {
+    const md = (d) => `${d.getMonth() + 1}/${d.getDate()}`;
+    const t = ymd(today());
+    let cur = "";
+    if (last && daysBetween(last.start, today()) <= 14) {
+      cur = `<div class="rcur"><div class="small"><b>${md(last.start)}にきた回</b>の重さ（いちばんしんどかった日で）</div>` +
+        CHOICES.map(([k, label, opts]) => `<div class="rq"><span class="rl">${label}</span>${opts.map((o) => `<button class="rc ${last[k] === o ? "on" : ""}" data-k="${k}" data-v="${o}">${o}</button>`).join("")}</div>`).join("") +
+        `<div class="rq"><input id="rmemo" type="text" placeholder="ひとことメモ（なくてもOK）" value="${esc(last.btn && !last.inNote ? last.memo : "")}"><button id="rmsave" class="ghost">メモを保存</button></div>
+        ${last.btn && !last.inNote ? `<button id="rundo" class="ghost small">この回の記録を取り消す</button>` : ""}</div>`;
+    }
+    return `<div class="card rec"><h2>記録する</h2>
+      <div class="rq"><input type="date" id="rd" value="${t}" max="${t}"><button id="came">🩸 生理がきた</button></div>
+      ${cur}<p id="rmsg" class="small dim"></p></div>`;
+  }
+  function wireRec(last, notePath) {
+    const msg = (t, bad) => { const el = $("#rmsg"); if (el) { el.textContent = t; el.classList.toggle("err", !!bad); } };
+    // 書く前に、許可（ドライブ）を取る。ボタンを押した流れのまま窓を出すため、最初に呼ぶ
+    const perm = () => {
+      if (!src.canWrite) return Promise.reject(new Error("PC のフォルダで開いているときは記録できません。Googleドライブでひらいてね"));
+      if (src.canWrite()) return Promise.resolve();
+      return src.login("consent").then(() => { if (!src.canWrite()) throw new Error("書きこむ許可がもらえませんでした。Google の確認で、ファイルを作る許可にチェックしてね"); });
+    };
+    const save = async (fn, done) => {
+      const p0 = perm();
+      try {
+        await p0; msg("保存中…");
+        const near = byPath.get(notePath);
+        const f = await src.loadFile(near, BTN());            // いちばん新しい中身を読み直してから書く
+        const rows = cycleRows(f.text);
+        const r = fn(rows); if (r === false) { msg(""); return; }
+        const text = btnFile(rows);
+        const res = await src.saveFile(f, text);
+        let e = byPath.get(BTN());
+        if (!e) { e = { path: BTN() }; notes.push(e); }
+        e.id = res.id || e.id; e.mtime = res.mtime;
+        setIndex(notes);
+        const ix = await DB.get("kv", "index:" + src.kind); await DB.set("kv", "index:" + src.kind, { at: ix ? ix.at : Date.now(), list: notes });
+        await DB.set("notes", src.kind + ":" + BTN(), { mtime: e.mtime, text });
+        if (texts) texts[BTN()] = text;
+        status(done); await viewCycle();
+      } catch (err) { msg(err.message, true); }
+    };
+    const findRow = (rows, d) => rows.find((r) => ymd(r.start) === ymd(d));
+    $("#came").onclick = () => {
+      const d = dt($("#rd").value); if (!d) return msg("日付をえらんでね", true);
+      save((rows) => { if (findRow(rows, d)) { msg("その日はもう記録してあるよ"); return false; } rows.push({ start: d, amt: "", pain: "", head: "", memo: "" }); }, `${d.getMonth() + 1}/${d.getDate()} を記録したよ`);
+    };
+    if (!last) return;
+    const upd = (k, v) => save((rows) => {
+      let r = findRow(rows, last.start);
+      if (!r) { r = { start: last.start, amt: "", pain: "", head: "", memo: "" }; rows.push(r); }
+      r[k] = r[k] === v && k !== "memo" ? "" : v;   // もう一度押すと外れる
+    }, "記録したよ");
+    view.querySelectorAll(".rc").forEach((b) => (b.onclick = () => upd(b.dataset.k, b.dataset.v)));
+    if ($("#rmsave")) $("#rmsave").onclick = () => upd("memo", $("#rmemo").value.replace(/[|\n]/g, " ").trim());
+    if ($("#rundo")) $("#rundo").onclick = () => { if (confirm(`${last.start.getMonth() + 1}/${last.start.getDate()} の記録を取り消す？`)) save((rows) => { const i = rows.findIndex((r) => ymd(r.start) === ymd(last.start)); if (i >= 0) rows.splice(i, 1); }, "取り消したよ"); };
+  }
+  function btnFile(rows) {
+    rows.sort((a, b) => a.start - b.start);
+    const cell = (v) => String(v || "").replace(/[|\n]/g, " ");
+    return `# 生理ボタンの記録
+
+オブジュリアンの「🌙 生理」ページのボタンで書いた記録。アプリがこのファイルを書きかえるので、手で直すときは [[生理の記録]] のほうに書いてね（ボスがときどき [[生理の記録]] にまとめる）。
+
+| 始まった日 | 量 | おなか | 頭 | メモ |
+|---|---|---|---|---|
+${rows.map((r) => `| ${ymd(r.start)} | ${cell(r.amt)} | ${cell(r.pain)} | ${cell(r.head)} | ${cell(r.memo)} |`).join("\n")}
+`;
   }
   function buyRows(text) {
     const lines = MD.splitFront(text).body.split("\n"); const out = [];
@@ -481,7 +569,7 @@
       <div class="card"><h2>本文の読みこみ</h2><p>読みこみ済み：${Object.keys(t).length} / ${notes.length} 件</p>
         <p class="dim small">全部読みこむと、本文の検索と「このノートへのリンク」がもれなく出ます。電波のないところでも読めるようになります。</p>
         <button id="all">本文をぜんぶ読みこむ</button> <button id="clr" class="ghost">読みこんだ本文を消す</button></div>
-      <div class="card"><h2>このアプリのこと</h2><p class="small">オブジュリアン ${window.APP_VERSION}。lore を読むだけのアプリで、ファイルを書きかえることはありません。パスワード・暗証番号・カード番号などは伏せて表示します。</p></div>`;
+      <div class="card"><h2>このアプリのこと</h2><p class="small">オブジュリアン ${window.APP_VERSION}。lore を読むアプリで、書くのは「🌙 生理」のボタンで作る「生理ボタンの記録」1つだけです（ほかのノートは書きかえません）。パスワード・暗証番号・カード番号などは伏せて表示します。</p></div>`;
     $("#reidx").onclick = async () => { await loadIndex(true); status("目録を作り直したよ"); viewSettings(); };
     $("#change").onclick = () => { localStorage.removeItem("source"); viewSetup(); };
     $("#all").onclick = async () => { $("#all").disabled = true; await fetchAll(); status("全部読みこんだよ"); viewSettings(); };
