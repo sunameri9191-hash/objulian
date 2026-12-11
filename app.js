@@ -150,6 +150,7 @@
     setNav("home");
     view.innerHTML = `<div class="grid">
       <section class="card wide" id="c-info"><h2>ナソの基本情報</h2><div class="body">読みこみ中…</div></section>
+      <section class="card" id="c-cyc"><h2>生理</h2><div class="body">読みこみ中…</div></section>
       <section class="card" id="c-buy"><h2>よく買うもの</h2><div class="body">読みこみ中…</div></section>
       <section class="card" id="c-quick"><h2>すぐひらく</h2><div class="body"></div></section>
       <section class="card" id="c-jr"><h2>さいきんの日記</h2><div class="body"></div></section>
@@ -179,6 +180,20 @@
       $("#c-info .body").innerHTML = (out || "見つかりませんでした") + `<a class="more" href="${noteHash(resolve("devices") || "")}">デバイス情報をぜんぶ見る →</a>`;
       wire($("#c-info"));
     })();
+    // 生理
+    (async () => {
+      const p = resolve(window.CYCLE_NOTE || "生理の記録");
+      if (!p) { $("#c-cyc").remove(); return; }
+      const c = cycleInfo(await getText(p));
+      if (!c) { $("#c-cyc .body").innerHTML = `まだ記録がありません<a class="more" href="${noteHash(p)}">生理の記録をひらく →</a>`; return; }
+      const md = (d) => `${d.getMonth() + 1}/${d.getDate()}`;
+      $("#c-cyc .body").innerHTML = `<div class="buy ${c.cls}"><div class="bn">${esc(c.phase)}</div>
+          <div class="bw">${c.until}</div>
+          <div class="bd dim">いまは${c.day}日目（${md(c.last)}に始まった）・次は ${md(c.next)}ごろ（早ければ ${md(c.lo)}、遅ければ ${md(c.hi)}）</div></div>
+        ${c.notes.map((t) => `<p class="small">${esc(t)}</p>`).join("")}
+        <a class="more" href="${noteHash(p)}">生理の記録をひらく →</a>`;
+      wire($("#c-cyc"));
+    })();
     // よく買うもの
     (async () => {
       const p = resolve("よく買うもの");
@@ -196,6 +211,43 @@
       $("#c-buy .body").innerHTML += `<a class="more" href="${noteHash(p)}">よく買うもの.md をひらく →</a>`;
       wire($("#c-buy"));
     })();
+  }
+  // 生理の記録から「いま何日目・次はいつごろ」を出す（めやす）
+  function cycleInfo(text) {
+    const body = MD.splitFront(text).body, lines = body.split("\n");
+    const hi = lines.findIndex((l) => /^\s*\|.*始ま.*\|/.test(l));
+    if (hi < 0) return null;
+    const head = lines[hi].split("|").map((c) => c.trim());
+    const cS = head.findIndex((h) => /始ま/.test(h)), cE = head.findIndex((h) => /終わ/.test(h));
+    const dt = (v) => { const m = (v || "").match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/); return m ? new Date(+m[1], m[2] - 1, +m[3]) : null; };
+    const rows = [];
+    for (let k = hi + 2; k < lines.length && /^\s*\|/.test(lines[k]); k++) {
+      const c = lines[k].split("|").map((x) => x.trim()); const s0 = dt(c[cS]);
+      if (s0) rows.push({ start: s0, end: dt(c[cE]) });
+    }
+    if (!rows.length) return null;
+    rows.sort((a, b) => a.start - b.start);
+    const gaps = rows.slice(1).map((r, i) => daysBetween(rows[i].start, r.start)).slice(-6);
+    const tm = body.match(/ふだんの周期[：:]\s*(\d+)/);
+    const avg = gaps.length ? Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length) : null;
+    const len = tm ? +tm[1] : avg || 28;
+    const lo = Math.min(len - 3, ...gaps), hi2 = Math.max(len + 3, ...gaps);
+    const last = rows[rows.length - 1], t0 = today();
+    const add = (n) => new Date(last.start.getTime() + n * 86400000);
+    const day = daysBetween(last.start, t0) + 1;
+    const r = { last: last.start, day, next: add(len), lo: add(lo), hi: add(hi2), notes: [] };
+    const toLo = daysBetween(t0, r.lo), toNext = daysBetween(t0, r.next), ov = len - 14;
+    const bleeding = last.end ? t0 <= last.end : day <= 5;
+    if (bleeding) { r.phase = `生理中（${day}日目）`; r.cls = "over"; r.until = day <= 2 ? "いちばんしんどい日。むりしないでね" : "そろそろ落ちつくころ"; }
+    else if (t0 > r.hi) { r.phase = "予想より遅れてる"; r.cls = "over"; r.until = `遅ければの日から${-daysBetween(r.hi, t0)}日すぎてる`; }
+    else if (toLo <= 0) { r.phase = "いつ来てもおかしくない時期"; r.cls = "soon"; r.until = toNext > 0 ? `予想の日まであと${toNext}日` : toNext === 0 ? "今日が予想の日" : `予想の日から${-toNext}日すぎてる`; }
+    else if (toLo <= 7) { r.phase = "そろそろ（生理前の時期）"; r.cls = "soon"; r.until = `早ければあと${toLo}日`; r.notes.push("ナプキンの残りを見ておくと安心。"); }
+    else if (Math.abs(day - ov) <= 2) { r.phase = "排卵のころ（めやす）"; r.cls = "ok"; r.until = `早ければあと${toLo}日`; }
+    else if (day < ov) { r.phase = "生理のあと（からだが軽めの時期）"; r.cls = "ok"; r.until = `早ければあと${toLo}日`; }
+    else { r.phase = "生理前の時期"; r.cls = "ok"; r.until = `早ければあと${toLo}日`; }
+    const lastGap = gaps[gaps.length - 1];
+    if (lastGap && Math.abs(lastGap - len) >= 7) r.notes.push(`前回は${lastGap}日で、ふだん（${len}日）とずれていたので、今回は幅を広めに見ています。`);
+    return r;
   }
   function buyRows(text) {
     const lines = MD.splitFront(text).body.split("\n"); const out = [];

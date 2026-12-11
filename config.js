@@ -1,5 +1,5 @@
 // オブジュリアンの設定
-window.APP_VERSION = "v2（2026-12-11）";
+window.APP_VERSION = "v3（2026-12-11）";
 // 書斎プレイヤーと同じ Google Cloud プロジェクト（nasos-shosai）の OAuth クライアント ID。
 // 置き場所が https://sunameri9191-hash.github.io なら、追加の設定なしで使える
 window.CLIENT_ID = "353261537596-9iuvv9soapdubbgingmc5fv9bqfu59tp.apps.googleusercontent.com";
@@ -14,3 +14,5 @@ window.HOME_INFO = [
 ];
 // ホームの「すぐひらく」
 window.QUICK = ["ホーム", "体調MOC", "体調ログ", "MOC - projects", "よく買うもの", "home", "work", "pc-schedule"];
+// ホームの「生理」に使うノート（無ければカードを出さない）
+window.CYCLE_NOTE = "生理の記録";
