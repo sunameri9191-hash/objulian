@@ -1,0 +1,174 @@
+// オブジュリアン：lore の md をどこから読むか（Googleドライブ／PC のフォルダ／ためし用）
+(function () {
+  const SKIP_DIR = (name) => name.startsWith(".") || name === "ゴミ箱行きフォルダ" || name === "node_modules";
+  const IS_NOTE = (name) => /\.md$/i.test(name);
+
+  // ---------- 小さな保管庫（IndexedDB） ----------
+  const DB = {
+    db: null,
+    open() {
+      if (this.db) return Promise.resolve(this.db);
+      return new Promise((ok, ng) => {
+        const r = indexedDB.open("objulian", 1);
+        r.onupgradeneeded = () => { r.result.createObjectStore("notes"); r.result.createObjectStore("kv"); };
+        r.onsuccess = () => ok((this.db = r.result));
+        r.onerror = () => ng(r.error);
+      });
+    },
+    async op(store, mode, fn) {
+      const db = await this.open();
+      return new Promise((ok, ng) => {
+        const tx = db.transaction(store, mode); const req = fn(tx.objectStore(store));
+        tx.oncomplete = () => ok(req && req.result); tx.onerror = () => ng(tx.error);
+      });
+    },
+    get(store, k) { return this.op(store, "readonly", (s) => s.get(k)); },
+    set(store, k, v) { return this.op(store, "readwrite", (s) => s.put(v, k)); },
+    del(store, k) { return this.op(store, "readwrite", (s) => s.delete(k)); },
+    clear(store) { return this.op(store, "readwrite", (s) => s.clear()); },
+    async all(store) {
+      const db = await this.open();
+      return new Promise((ok) => {
+        const out = {}; const c = db.transaction(store).objectStore(store).openCursor();
+        c.onsuccess = () => { const cur = c.result; if (cur) { out[cur.key] = cur.value; cur.continue(); } else ok(out); };
+      });
+    },
+  };
+
+  // ---------- Googleドライブ ----------
+  const Drive = {
+    kind: "drive", label: "Googleドライブ", token: null, tokenClient: null, waiters: [],
+    init() {
+      const t = localStorage.getItem("dtoken"), exp = +localStorage.getItem("dtokenExp") || 0;
+      if (t && Date.now() < exp) this.token = t;
+      return new Promise((ok) => {
+        const go = () => {
+          this.tokenClient = google.accounts.oauth2.initTokenClient({
+            client_id: window.CLIENT_ID, scope: "https://www.googleapis.com/auth/drive.readonly",
+            callback: (r) => {
+              if (r.access_token) {
+                this.token = r.access_token;
+                localStorage.setItem("dtoken", r.access_token);
+                localStorage.setItem("dtokenExp", Date.now() + (r.expires_in - 120) * 1000);
+              }
+              const w = this.waiters; this.waiters = []; w.forEach((f) => f(r));
+            },
+          });
+          ok();
+        };
+        if (window.google && google.accounts) go();
+        else { const s = document.createElement("script"); s.src = "https://accounts.google.com/gsi/client"; s.onload = go; s.onerror = () => ok(); document.head.appendChild(s); }
+      });
+    },
+    ready() { return !!this.token; },
+    login(prompt = "consent") {
+      return new Promise((ok, ng) => {
+        this.waiters.push((r) => (r.access_token ? ok() : ng(new Error(r.error || "ログインできませんでした"))));
+        this.tokenClient.requestAccessToken({ prompt });
+      });
+    },
+    async api(path, params = {}, raw = false, retry = true) {
+      const u = new URL("https://www.googleapis.com/drive/v3/" + path);
+      Object.entries(params).forEach(([k, v]) => u.searchParams.set(k, v));
+      const r = await fetch(u, { headers: { Authorization: "Bearer " + this.token } });
+      if ((r.status === 401 || r.status === 403) && retry) {
+        localStorage.removeItem("dtoken"); this.token = null;
+        await this.login(""); return this.api(path, params, raw, false);
+      }
+      if (!r.ok) throw new Error("ドライブ " + r.status);
+      return raw ? r.text() : r.json();
+    },
+    async listAll(q) {
+      let out = [], page = "";
+      do {
+        const p = { q, fields: "nextPageToken,files(id,name,mimeType,parents,modifiedTime)", pageSize: 1000, spaces: "drive" };
+        if (page) p.pageToken = page;
+        const r = await this.api("files", p); out = out.concat(r.files || []); page = r.nextPageToken;
+      } while (page);
+      return out;
+    },
+    async findRoot() {
+      let id = localStorage.getItem("loreFolderId");
+      if (id) return id;
+      const cands = await this.listAll(`name = '${window.LORE_FOLDER}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`);
+      if (!cands.length) throw new Error(`ドライブに「${window.LORE_FOLDER}」フォルダが見つかりません`);
+      let pick = cands[0];
+      if (cands.length > 1) {
+        for (const c of cands) {
+          const par = c.parents && (await this.api("files/" + c.parents[0], { fields: "name" }));
+          if (par && par.name === window.LORE_PARENT) { pick = c; break; }
+        }
+      }
+      localStorage.setItem("loreFolderId", pick.id);
+      return pick.id;
+    },
+    // 目録：[{path, id, mtime}]
+    async index(progress) {
+      const root = await this.findRoot();
+      const out = []; let level = [{ id: root, path: "" }];
+      while (level.length) {
+        const next = [];
+        for (let k = 0; k < level.length; k += 25) {
+          const group = level.slice(k, k + 25);
+          const byId = Object.fromEntries(group.map((g) => [g.id, g.path]));
+          const q = "(" + group.map((g) => `'${g.id}' in parents`).join(" or ") + ") and trashed = false";
+          for (const f of await this.listAll(q)) {
+            const base = byId[f.parents.find((p) => p in byId)];
+            const path = (base ? base + "/" : "") + f.name;
+            if (f.mimeType === "application/vnd.google-apps.folder") { if (!SKIP_DIR(f.name)) next.push({ id: f.id, path }); }
+            else if (IS_NOTE(f.name)) out.push({ path: path.replace(/\.md$/i, ""), id: f.id, mtime: f.modifiedTime });
+          }
+          progress && progress(out.length);
+        }
+        level = next;
+      }
+      return out;
+    },
+    read(entry) { return this.api("files/" + entry.id, { alt: "media" }, true); },
+  };
+
+  // ---------- PC のフォルダ（Chrome / Edge） ----------
+  const Local = {
+    kind: "local", label: "PC のフォルダ", handle: null,
+    supported: () => "showDirectoryPicker" in window,
+    async init() { this.handle = (await DB.get("kv", "dirHandle")) || null; },
+    async ready() { return !!this.handle && (await this.handle.queryPermission({ mode: "read" })) === "granted"; },
+    async login() {
+      if (this.handle && (await this.handle.requestPermission({ mode: "read" })) === "granted") return;
+      this.handle = await window.showDirectoryPicker({ id: "lore", mode: "read" });
+      await DB.set("kv", "dirHandle", this.handle);
+    },
+    async index(progress) {
+      const out = [];
+      const walk = async (dir, path) => {
+        for await (const [name, h] of dir.entries()) {
+          const p = path ? path + "/" + name : name;
+          if (h.kind === "directory") { if (!SKIP_DIR(name)) await walk(h, p); }
+          else if (IS_NOTE(name)) {
+            const f = await h.getFile();
+            out.push({ path: p.replace(/\.md$/i, ""), mtime: new Date(f.lastModified).toISOString() });
+            if (out.length % 50 === 0) progress && progress(out.length);
+          }
+        }
+      };
+      await walk(this.handle, "");
+      return out;
+    },
+    async read(entry) {
+      let h = this.handle; const parts = (entry.path + ".md").split("/");
+      for (const p of parts.slice(0, -1)) h = await h.getDirectoryHandle(p);
+      return (await (await h.getFileHandle(parts[parts.length - 1])).getFile()).text();
+    },
+  };
+
+  // ---------- ためし用（PC の中だけで動く dev_server.py） ----------
+  const Dev = {
+    kind: "dev", label: "ためし用サーバー",
+    supported: () => /^(localhost|127\.0\.0\.1)$/.test(location.hostname),
+    async init() {}, async ready() { return true; }, async login() {},
+    async index() { return (await fetch("/__lore_index")).json(); },
+    async read(entry) { return (await fetch("/__lore/" + entry.path.split("/").map(encodeURIComponent).join("/") + ".md")).text(); },
+  };
+
+  window.Sources = { Drive, Local, Dev, DB };
+})();
