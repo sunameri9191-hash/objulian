@@ -57,7 +57,7 @@
     s = s.replace(/`([^`]+)`/g, (_, c) => put("<code>" + esc(c) + "</code>"));
     s = s.replace(/!\[\[([^\]]+)\]\]/g, (_, t) => put(ctx.embed ? ctx.embed(t) : '<span class="embed">📎 ' + esc(t) + "</span>"));
     s = s.replace(/\[\[([^\]]+)\]\]/g, (_, t) => put(wl(t, ctx)));
-    s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, a, u) => put(/^https?:/.test(u) ? '<img alt="' + esc(a) + '" src="' + esc(u) + '" loading="lazy">' : '<span class="embed">🖼 ' + esc(a || u) + "</span>"));
+    s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, a, u) => put(/^https?:/.test(u) ? '<img alt="' + esc(a) + '" src="' + esc(u) + '" loading="lazy">' : ctx.embed ? ctx.embed(decodeURIComponent(u.replace(/^<|>$/g, "")) + (/^\d+$/.test(a) ? "|" + a : "")) : '<span class="embed">🖼 ' + esc(a || u) + "</span>"));
     s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, t, u) => {
       if (/^(https?:|mailto:|obsidian:)/.test(u)) return put('<a href="' + esc(u) + '" target="_blank" rel="noopener">' + esc(t) + "</a>");
       return put(wl(decodeURIComponent(u).replace(/\.md$/, "") + "|" + t, ctx));

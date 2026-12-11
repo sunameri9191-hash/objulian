@@ -10,9 +10,16 @@
   let byPath = new Map();   // path → entry
   let byName = new Map();   // ファイル名 → [entry...]
   let texts = null;         // 全文のキャッシュ（必要になったら読む）
+  let images = [];          // 画像（png / jpg など）
+  let imgByPath = new Map(), imgByName = new Map();
 
   // ---------- 目録 ----------
   function setIndex(list) {
+    images = list.filter((n) => n.img);
+    imgByPath = new Map(images.map((n) => [n.path, n]));
+    imgByName = new Map();
+    for (const n of images) { const k = n.path.split("/").pop().toLowerCase(); if (!imgByName.has(k)) imgByName.set(k, n); }
+    list = list.filter((n) => !n.img);
     notes = list.sort((a, b) => a.path.localeCompare(b.path, "ja"));
     byPath = new Map(notes.map((n) => [n.path, n]));
     byName = new Map();
@@ -36,11 +43,13 @@
 
   async function loadIndex(force) {
     const cached = await DB.get("kv", "index:" + src.kind);
+    if (!localStorage.getItem("idxImg")) force = true; // v7：画像も目録に入れるため1回作り直す
     if (cached && !force && !(src.kind === "drive" && !localStorage.getItem("loreRoot2"))) { setIndex(cached.list); return cached.at; }
     status("目録を読みこみ中…");
     const list = await src.index((n) => status(`目録を読みこみ中… ${n} 件`));
     await DB.set("kv", "index:" + src.kind, { at: Date.now(), list });
     setIndex(list); status("");
+    localStorage.setItem("idxImg", "1");
     return Date.now();
   }
   async function getText(path) {
@@ -107,8 +116,49 @@
     }
     return out.join("\n");
   }
+  // ---------- 画像 ----------
+  function findImg(name, from) {
+    name = name.replace(/^\/+/, "");
+    if (imgByPath.has(name)) return imgByPath.get(name);
+    const dir = from ? folderOf(from) : "";
+    if (dir && imgByPath.has(dir + "/" + name)) return imgByPath.get(dir + "/" + name);
+    const short = name.split("/").pop().toLowerCase();
+    if (name.includes("/")) { const h = images.find((n) => n.path.toLowerCase().endsWith("/" + name.toLowerCase())); if (h) return h; }
+    return imgByName.get(short) || null;
+  }
+  const imgUrls = new Map();
+  async function imgUrl(e) {
+    if (imgUrls.has(e.path)) return imgUrls.get(e.path);
+    const key = "img:" + src.kind + ":" + e.path;
+    const c = await DB.get("notes", key);
+    let blob = c && c.mtime === e.mtime ? c.blob : null;
+    if (!blob) {
+      try { blob = await src.blob(e); await DB.set("notes", key, { mtime: e.mtime, blob }); }
+      catch (err) { if (c) blob = c.blob; else throw err; }
+    }
+    const u = URL.createObjectURL(blob); imgUrls.set(e.path, u); return u;
+  }
+  function hydrateImgs(root) {
+    root.querySelectorAll("img.limg[data-img]").forEach(async (el) => {
+      const e = imgByPath.get(el.dataset.img); if (!e) return;
+      try { el.src = await imgUrl(e); } catch (err) { el.replaceWith(Object.assign(document.createElement("span"), { className: "embed", textContent: "🖼 " + title(e.path) + "（読みこめませんでした）" })); }
+      el.onclick = () => el.classList.toggle("big");
+    });
+  }
+  let curNote = "";
+
   const ctx = {
     resolve,
+    embed(t) {
+      const [name, size] = t.split("|");
+      if (/\.(png|jpe?g|webp|gif|svg)$/i.test(name.trim())) {
+        const e = findImg(name.trim(), curNote);
+        if (!e) return '<span class="embed">🖼 ' + esc(name) + "（見つかりません）</span>";
+        const w = /^\d+/.test(size || "") ? ` style="width:${parseInt(size, 10)}px"` : "";
+        return `<img class="limg" data-img="${esc(e.path)}" alt="${esc(title(e.path))}"${w}>`;
+      }
+      return '<span class="embed">📎 ' + esc(name) + "</span>";
+    },
     dataview(lang, code) {
       const from = code.match(/FROM\s+"([^"]+)"/i);
       if (lang !== "dataview" || !from) return '<div class="dv">🔁 Obsidian の自動の一覧（アプリでは出せません）</div>';
@@ -377,8 +427,8 @@
         let e = byPath.get(BTN());
         if (!e) { e = { path: BTN() }; notes.push(e); }
         e.id = res.id || e.id; e.mtime = res.mtime;
-        setIndex(notes);
-        const ix = await DB.get("kv", "index:" + src.kind); await DB.set("kv", "index:" + src.kind, { at: ix ? ix.at : Date.now(), list: notes });
+        setIndex(notes.concat(images));
+        const ix = await DB.get("kv", "index:" + src.kind); await DB.set("kv", "index:" + src.kind, { at: ix ? ix.at : Date.now(), list: notes.concat(images) });
         await DB.set("notes", src.kind + ":" + BTN(), { mtime: e.mtime, text });
         if (texts) texts[BTN()] = text;
         status(done); await viewCycle();
@@ -434,6 +484,7 @@ ${rows.map((r) => `| ${ymd(r.start)} | ${cell(r.amt)} | ${cell(r.pain)} | ${cell
     view.innerHTML = `<article class="note"><div class="crumbs">${crumbs(folderOf(real))}</div><h1>${esc(title(real))}</h1><div class="nbody">読みこみ中…</div></article>`;
     let text;
     try { text = await getText(real); } catch (e) { $(".nbody").innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+    curNote = real;
     const { props, html } = MD.render(text, ctx);
     const pinned = pins().includes(real);
     const e = byPath.get(real);
@@ -459,6 +510,7 @@ ${rows.map((r) => `| ${ymd(r.start)} | ${cell(r.amt)} | ${cell(r.pain)} | ${cell
       setPins(p); $("#pin").textContent = i >= 0 ? "📍" : "📌"; status(i >= 0 ? "ピンを外したよ" : "ホームにピン留めしたよ");
     };
     wire(view);
+    hydrateImgs(view);
     window.scrollTo(0, 0);
     backlinks(real);
   }

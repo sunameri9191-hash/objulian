@@ -169,3 +169,7 @@ details.month summary { cursor: pointer; font-weight: 600; }
 
 #status { position: fixed; left: 50%; transform: translateX(-50%); bottom: 84px; z-index: 9; background: var(--card); border: 1px solid var(--acc); color: var(--text); padding: .5em 1em; border-radius: 99px; font-size: 14px; box-shadow: 0 6px 24px #0006; max-width: 90vw; }
 @media (min-width: 900px) { #status { bottom: 24px; } }
+
+/* 画像（v7） */
+img.limg { display: block; max-width: 100%; height: auto; margin: 8px 0; border-radius: 8px; background: var(--card, #eee); min-height: 40px; cursor: zoom-in; }
+img.limg.big { position: fixed; inset: 0; margin: auto; max-width: 100vw; max-height: 100vh; width: auto !important; z-index: 50; border-radius: 0; background: #000; cursor: zoom-out; object-fit: contain; }

@@ -2,6 +2,7 @@
 (function () {
   const SKIP_DIR = (name) => name.startsWith(".") || name === "ゴミ箱行きフォルダ" || name === "node_modules";
   const IS_NOTE = (name) => /\.md$/i.test(name);
+  const IS_IMG = (name) => /\.(png|jpe?g|webp|gif|svg)$/i.test(name);
 
   // ---------- 小さな保管庫（IndexedDB） ----------
   const DB = {
@@ -132,6 +133,7 @@
             const path = (base ? base + "/" : "") + f.name;
             if (f.mimeType === "application/vnd.google-apps.folder") { if (!SKIP_DIR(f.name)) next.push({ id: f.id, path }); }
             else if (IS_NOTE(f.name)) out.push({ path: path.replace(/\.md$/i, ""), id: f.id, mtime: f.modifiedTime });
+            else if (IS_IMG(f.name)) out.push({ path, id: f.id, mtime: f.modifiedTime, img: true });
           }
           progress && progress(out.length);
         }
@@ -140,6 +142,13 @@
       return out;
     },
     read(entry) { return this.api("files/" + entry.id, { alt: "media" }, true); },
+    async blob(entry) {
+      const go = () => fetch("https://www.googleapis.com/drive/v3/files/" + entry.id + "?alt=media", { headers: { Authorization: "Bearer " + this.token } });
+      let r = await go();
+      if (r.status === 401) { localStorage.removeItem("dtoken"); this.token = null; await this.login(""); r = await go(); }
+      if (!r.ok) throw new Error("画像 " + r.status);
+      return r.blob();
+    },
     // ---- 書く（生理ボタンの記録だけ） ----
     canWrite() { return (localStorage.getItem("dscope") || "").includes("drive.file"); },
     async loadFile(near, path) {
@@ -185,7 +194,7 @@
             const f = await h.getFile();
             out.push({ path: p.replace(/\.md$/i, ""), mtime: new Date(f.lastModified).toISOString() });
             if (out.length % 50 === 0) progress && progress(out.length);
-          }
+          } else if (IS_IMG(name)) out.push({ path: p, mtime: new Date((await h.getFile()).lastModified).toISOString(), img: true });
         }
       };
       await walk(this.handle, "");
@@ -196,6 +205,11 @@
       for (const p of parts.slice(0, -1)) h = await h.getDirectoryHandle(p);
       return (await (await h.getFileHandle(parts[parts.length - 1])).getFile()).text();
     },
+    async blob(entry) {
+      let h = this.handle; const parts = entry.path.split("/");
+      for (const p of parts.slice(0, -1)) h = await h.getDirectoryHandle(p);
+      return (await h.getFileHandle(parts[parts.length - 1])).getFile();
+    },
   };
 
   // ---------- ためし用（PC の中だけで動く dev_server.py） ----------
@@ -205,6 +219,7 @@
     async init() {}, async ready() { return true; }, async login() {},
     async index() { return (await fetch("/__lore_index")).json(); },
     async read(entry) { return (await fetch("/__lore/" + entry.path.split("/").map(encodeURIComponent).join("/") + ".md")).text(); },
+    async blob(entry) { const r = await fetch("/__lore/" + entry.path.split("/").map(encodeURIComponent).join("/")); if (!r.ok) throw new Error("画像 " + r.status); return r.blob(); },
     canWrite() { return true; },
     async loadFile(near, path) {
       const r = await fetch("/__lore/" + path.split("/").map(encodeURIComponent).join("/") + ".md");
