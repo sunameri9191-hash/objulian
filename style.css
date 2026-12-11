@@ -70,6 +70,31 @@ details.info li { font-size: 14.5px; }
 .buy.soon { border-color: var(--warn); } .buy.soon .bw { color: var(--warn); }
 .buy.ok { border-color: var(--good); } .buy.ok .bw { color: var(--good); }
 
+/* 生理 */
+.hchart { width: 100%; height: auto; display: block; margin: 4px 0; }
+.hchart .ea { fill: #ff9a7a33; } .hchart .el { fill: none; stroke: #ff9a7a; stroke-width: 2; }
+.hchart .pa { fill: #5eead422; } .hchart .pl { fill: none; stroke: var(--acc2); stroke-width: 2; }
+.hchart .b-men { fill: var(--bad); opacity: .75; } .hchart .b-fol { fill: var(--line); } .hchart .b-ov { fill: var(--warn); opacity: .7; } .hchart .b-lut { fill: var(--line); opacity: .6; }
+.hchart .hb { fill: transparent; } .hchart .hl { stroke: var(--bad); stroke-width: 3; opacity: .55; }
+.hchart .bl { font-size: 15px; fill: var(--text); text-anchor: middle; }
+.hchart .tk { font-size: 15px; fill: var(--dim); text-anchor: middle; }
+.hchart .today { stroke: var(--acc); stroke-width: 2; stroke-dasharray: 4 3; }
+.hchart .tt { font-size: 16px; fill: var(--acc); text-anchor: middle; font-weight: 700; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--dim); }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+.legend .ke { background: #ff9a7a; } .legend .kp { background: var(--acc2); }
+.legend .kh { background: repeating-linear-gradient(45deg, var(--bad) 0 2px, transparent 2px 5px); }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
+.stats .card { margin: 0; text-align: center; padding: 10px 6px; }
+.sv { font-size: 26px; font-weight: 700; color: var(--acc); line-height: 1.2; } .sv small { font-size: 13px; margin-left: 2px; }
+.cycl li.cyc { border-bottom: 1px solid var(--line); padding: 8px 0; }
+.cycl li.cyc:last-child { border-bottom: 0; }
+.cd { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.cg { font-size: 13px; color: var(--dim); } .cg.odd b { color: var(--warn); }
+.ct { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.pill { font-size: 12px; padding: 0 .6em; border-radius: 99px; background: var(--bg2); border: 1px solid var(--line); }
+.pill.hard { border-color: var(--bad); color: var(--bad); }
+
 /* はじめの画面 */
 .hero { text-align: center; padding: 30px 0 10px; }
 .hero .gem { font-size: 54px; display: block; line-height: 1; }

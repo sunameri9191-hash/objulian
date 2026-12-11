@@ -191,7 +191,7 @@
           <div class="bw">${c.until}</div>
           <div class="bd dim">いまは${c.day}日目（${md(c.last)}に始まった）・次は ${md(c.next)}ごろ（早ければ ${md(c.lo)}、遅ければ ${md(c.hi)}）</div></div>
         ${c.notes.map((t) => `<p class="small">${esc(t)}</p>`).join("")}
-        <a class="more" href="${noteHash(p)}">生理の記録をひらく →</a>`;
+        <a class="more" href="#/c">グラフと記録を見る →</a>`;
       wire($("#c-cyc"));
     })();
     // よく買うもの
@@ -218,12 +218,13 @@
     const hi = lines.findIndex((l) => /^\s*\|.*始ま.*\|/.test(l));
     if (hi < 0) return null;
     const head = lines[hi].split("|").map((c) => c.trim());
-    const cS = head.findIndex((h) => /始ま/.test(h)), cE = head.findIndex((h) => /終わ/.test(h));
+    const col = (re) => head.findIndex((h) => re.test(h));
+    const cS = col(/始ま/), cE = col(/終わ/), cA = col(/量|重さ/), cP = col(/おなか|腹/), cH = col(/頭/), cM = col(/メモ/);
     const dt = (v) => { const m = (v || "").match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/); return m ? new Date(+m[1], m[2] - 1, +m[3]) : null; };
     const rows = [];
     for (let k = hi + 2; k < lines.length && /^\s*\|/.test(lines[k]); k++) {
       const c = lines[k].split("|").map((x) => x.trim()); const s0 = dt(c[cS]);
-      if (s0) rows.push({ start: s0, end: dt(c[cE]) });
+      if (s0) rows.push({ start: s0, end: dt(c[cE]), amt: c[cA] || "", pain: c[cP] || "", head: c[cH] || "", memo: c[cM] || "" });
     }
     if (!rows.length) return null;
     rows.sort((a, b) => a.start - b.start);
@@ -231,13 +232,15 @@
     const tm = body.match(/ふだんの周期[：:]\s*(\d+)/);
     const avg = gaps.length ? Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length) : null;
     const len = tm ? +tm[1] : avg || 28;
+    const pm = body.match(/生理の長さ[：:]\s*(\d+)/), plen = pm ? +pm[1] : 7;
     const lo = Math.min(len - 3, ...gaps), hi2 = Math.max(len + 3, ...gaps);
     const last = rows[rows.length - 1], t0 = today();
     const add = (n) => new Date(last.start.getTime() + n * 86400000);
     const day = daysBetween(last.start, t0) + 1;
-    const r = { last: last.start, day, next: add(len), lo: add(lo), hi: add(hi2), notes: [] };
+    const r = { last: last.start, day, next: add(len), lo: add(lo), hi: add(hi2), notes: [], rows, gaps, len, loN: lo, hiN: hi2, ov: len - 14, end: last.end, plen };
     const toLo = daysBetween(t0, r.lo), toNext = daysBetween(t0, r.next), ov = len - 14;
-    const bleeding = last.end ? t0 <= last.end : day <= 5;
+    const bleeding = last.end ? t0 <= last.end : day <= plen;
+    r.key = bleeding ? "men" : t0 > r.hi ? "late" : toLo <= 0 ? "any" : toLo <= 7 ? "pms" : Math.abs(day - ov) <= 2 ? "ov" : day < ov ? "fol" : "lut";
     if (bleeding) { r.phase = `生理中（${day}日目）`; r.cls = "over"; r.until = day <= 2 ? "いちばんしんどい日。むりしないでね" : "そろそろ落ちつくころ"; }
     else if (t0 > r.hi) { r.phase = "予想より遅れてる"; r.cls = "over"; r.until = `遅ければの日から${-daysBetween(r.hi, t0)}日すぎてる`; }
     else if (toLo <= 0) { r.phase = "いつ来てもおかしくない時期"; r.cls = "soon"; r.until = toNext > 0 ? `予想の日まであと${toNext}日` : toNext === 0 ? "今日が予想の日" : `予想の日から${-toNext}日すぎてる`; }
@@ -248,6 +251,77 @@
     const lastGap = gaps[gaps.length - 1];
     if (lastGap && Math.abs(lastGap - len) >= 7) r.notes.push(`前回は${lastGap}日で、ふだん（${len}日）とずれていたので、今回は幅を広めに見ています。`);
     return r;
+  }
+  // ---------- 画面：生理 ----------
+  const PHASE_TIP = {
+    men: "生理中。体を温めて、むりしないでね。いちばんしんどいのは始まって半日〜2日目。",
+    fol: "卵胞期。エストロゲンが上がっていって、気分も体も軽くなりやすい時期。",
+    ov: "排卵のころ。おりものが増えたり、下腹がちくっとすることも。",
+    lut: "黄体期。プロゲステロンが多くて、むくみ・眠気・食欲が出やすい時期。",
+    pms: "生理前。イライラ・頭痛・だるさ（PMS）が出やすい時期。ナプキンの残りも見ておこう。",
+    any: "いつ来てもおかしくない時期。出かけるときはナプキンを1つ持っていくと安心。",
+    late: "予想より遅れてる。ストレスや疲れでずれることもある。続くようなら体調ログにメモしておこう。",
+  };
+  // ホルモンの形（教科書の「ふつうの形」のめやす。ナソの実際の値ではない）
+  const gauss = (x, m, s) => Math.exp(-((x - m) ** 2) / (2 * s * s));
+  const estro = (d, len) => { const ov = len - 14; return 0.15 + 0.85 * gauss(d, ov - 1, 2.6) + 0.42 * gauss(d, ov + 7, 3.6); };
+  const proge = (d, len) => { const ov = len - 14; return 0.06 + 0.9 * gauss(d, ov + 7, 3.4) / (1 + Math.exp(-(d - ov) * 1.3)); };
+  function cycleChart(c) {
+    const W = 640, H = 245, L = Math.max(c.hiN, c.day, c.len) + 1, px = 14, top = 30, bot = 170;
+    const x = (d) => px + ((d - 1) / (L - 1)) * (W - 2 * px), y = (v) => bot - v * (bot - top);
+    const path = (f) => { let s = ""; for (let d = 1; d <= L; d += 0.25) s += (s ? "L" : "M") + x(d).toFixed(1) + "," + y(f(d, c.len)).toFixed(1); return s; };
+    const area = (f) => path(f) + `L${x(L)},${bot}L${x(1)},${bot}Z`;
+    const menN = c.end ? daysBetween(c.last, c.end) + 1 : c.plen;
+    const band = (a, b, cls, label) => `<rect class="${cls}" x="${x(a)}" y="${bot + 8}" width="${Math.max(2, x(b + 1) - x(a))}" height="22" rx="5"/>` +
+      (label && x(b + 1) - x(a) > 34 ? `<text class="bl" x="${(x(a) + x(b + 1)) / 2}" y="${bot + 24}">${label}</text>` : "");
+    const dd = (n) => { const t = new Date(c.last.getTime() + (n - 1) * 86400000); return `${t.getMonth() + 1}/${t.getDate()}`; };
+    let ticks = "";
+    for (let d = 1; d <= L; d += 7) ticks += `<text class="tk" x="${x(d)}" y="${H - 6}">${dd(d)}</text>`;
+    const tx = x(Math.min(c.day, L));
+    return `<svg class="hchart" viewBox="0 0 ${W} ${H}" role="img" aria-label="ホルモンの流れのめやす">
+      <defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" class="hb"/><line x1="0" y1="0" x2="0" y2="6" class="hl"/></pattern></defs>
+      <path class="ea" d="${area(estro)}"/><path class="pa" d="${area(proge)}"/>
+      <path class="el" d="${path(estro)}"/><path class="pl" d="${path(proge)}"/>
+      ${band(1, menN, "b-men", "生理")}${band(menN + 1, c.ov - 3, "b-fol", "卵胞期")}${band(c.ov - 2, c.ov + 2, "b-ov", "排卵")}${band(c.ov + 3, c.len, "b-lut", "黄体期")}
+      <rect x="${x(c.loN + 1)}" y="${bot + 8}" width="${x(c.hiN + 2) - x(c.loN + 1)}" height="22" rx="5" fill="url(#hatch)"/>
+      <line class="today" x1="${tx}" x2="${tx}" y1="${top - 14}" y2="${bot + 32}"/>
+      <text class="tt" x="${Math.min(Math.max(tx, 40), W - 40)}" y="${top - 18}">今日 ${c.day}日目</text>
+      ${ticks}</svg>
+      <div class="legend small"><span><i class="ke"></i>エストロゲン（卵胞ホルモン）</span><span><i class="kp"></i>プロゲステロン（黄体ホルモン）</span><span><i class="kh"></i>次の生理の予想はば</span></div>`;
+  }
+  async function viewCycle() {
+    setNav("cyc");
+    const p = resolve(window.CYCLE_NOTE || "生理の記録");
+    if (!p) { view.innerHTML = `<h1 class="ft">生理</h1><p>lore に「生理の記録」ノートが見つかりません。</p>`; return; }
+    view.innerHTML = `<h1 class="ft">🌙 生理</h1><p class="dim">読みこみ中…</p>`;
+    const c = cycleInfo(await getText(p));
+    if (!c) { view.innerHTML = `<h1 class="ft">🌙 生理</h1><p>まだ記録がありません。</p><a href="${noteHash(p)}">生理の記録をひらく →</a>`; return; }
+    const md = (d) => `${d.getMonth() + 1}/${d.getDate()}`;
+    const avg = (a) => (a.length ? Math.round(a.reduce((s, v) => s + v, 0) / a.length) : null);
+    const tag = (v, re) => (v ? `<span class="pill ${re.test(v) ? "hard" : ""}">${esc(v)}</span>` : "");
+    const list = [...c.rows].reverse().map((r, i, a) => {
+      const prev = a[i + 1], gap = prev ? daysBetween(prev.start, r.start) : null;
+      const n = r.end ? daysBetween(r.start, r.end) + 1 : null;
+      const odd = gap != null && Math.abs(gap - c.len) >= 7;
+      return `<li class="cyc"><div class="cd"><b>${ymd(r.start).replace(/-/g, "/")}</b>${n ? `<span class="dim">〜${md(r.end)}（${n}日間）</span>` : ""}</div>
+        <div class="cg ${odd ? "odd" : ""}">${gap != null ? `前回から <b>${gap}</b>日` : "はじめの記録"}</div>
+        <div class="ct">${tag(r.amt && "量 " + r.amt, /多/)}${tag(r.pain && "おなか " + r.pain, /痛い|激/)}${tag(r.head && "頭 " + r.head, /あり|痛/)}</div>
+        ${r.memo ? `<div class="small dim">${MD.inline(r.memo, ctx)}</div>` : ""}</li>`;
+    }).join("");
+    view.innerHTML = `<h1 class="ft">🌙 生理</h1>
+      <div class="card"><div class="buy ${c.cls}"><div class="bn">${esc(c.phase)}</div><div class="bw">${c.until}</div>
+        <div class="bd dim">いまは${c.day}日目（${md(c.last)}に始まった）・次は ${md(c.next)}ごろ（早ければ ${md(c.lo)}、遅ければ ${md(c.hi)}）</div></div>
+        <p class="small">${PHASE_TIP[c.key] || ""}</p>${c.notes.map((t) => `<p class="small">${esc(t)}</p>`).join("")}</div>
+      <div class="card"><h2>ホルモンの流れ（めやす）</h2>${cycleChart(c)}
+        <p class="small dim">グラフは教科書の「ふつうの形」を、ナソの周期（${c.len}日）に合わせてのばしたもの。ナソの体で測った値ではないよ。</p></div>
+      <div class="stats"><div class="card"><div class="sv">${c.len}<small>日</small></div><div class="dim small">ふだんの周期</div></div>
+        <div class="card"><div class="sv">${avg(c.gaps) ?? "-"}<small>日</small></div><div class="dim small">記録の平均（${c.gaps.length}回分）</div></div>
+        <div class="card"><div class="sv">${c.plen}<small>日</small></div><div class="dim small">生理の長さ（だいたい）</div></div></div>
+      <div class="card"><h2>記録</h2><ul class="plain cycl">${list}</ul>
+        <p class="small dim">記録を足すときは、ボスか白あんに「生理きた」「量多め・おなか痛い」と言ってね。表は lore の生理の記録にあるよ。</p>
+        <a class="more" href="${noteHash(p)}">生理の記録をひらく →</a></div>`;
+    wire(view);
+    window.scrollTo(0, 0);
   }
   function buyRows(text) {
     const lines = MD.splitFront(text).body.split("\n"); const out = [];
@@ -423,9 +497,10 @@
       if (h.startsWith("/n/")) await viewNote(h.slice(3));
       else if (h.startsWith("/f/")) viewFolder(h.slice(3));
       else if (h === "/f") viewFolder("");
+      else if (h === "/set") await viewSettings();
       else if (h.startsWith("/s")) await viewSearch(h.slice(3));
       else if (h === "/j") viewJournal();
-      else if (h === "/set") await viewSettings();
+      else if (h === "/c") await viewCycle();
       else await viewHome();
     } catch (e) { view.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
   }
